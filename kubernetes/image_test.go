@@ -124,18 +124,24 @@ func TestImageInNamespaceString(t *testing.T) {
 		image    string
 		expected string
 	}{
-		{"plain with tag", "alpine:3.17", "ns/docker.io/library/alpine"},
-		{"no tag", "alpine", "ns/docker.io/library/alpine"},
-		{"registry with port", "my.registry.com:5000/team/app:1.0", "ns/my.registry.com:5000/team/app"},
-		{"registry with port and no tag", "my.registry.com:5000/team/app", "ns/my.registry.com:5000/team/app"},
-		{"digest only", "registry-1.docker.io/clamav/clamav@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ns/registry-1.docker.io/clamav/clamav"},
-		{"tag and digest", "busybox:1.37@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ns/docker.io/library/busybox"},
+		{"plain with tag", "alpine:3.17", "ns/app/docker.io/library/alpine:3.17"},
+		{"no tag", "alpine", "ns/app/docker.io/library/alpine:latest"},
+		{"registry with port", "my.registry.com:5000/team/app:1.0", "ns/app/my.registry.com:5000/team/app:1.0"},
+		{"registry with port and no tag", "my.registry.com:5000/team/app", "ns/app/my.registry.com:5000/team/app:latest"},
+		{"digest only", "registry-1.docker.io/clamav/clamav@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ns/app/registry-1.docker.io/clamav/clamav@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		{"tag and digest", "busybox:1.37@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ns/app/docker.io/library/busybox@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			i := kubernetes.ImageInNamespace{Namespace: "ns", Image: &oci.RegistryImage{Image: tt.image}}
+			i := kubernetes.ImageInNamespace{Namespace: "ns", ContainerName: "app", Image: &oci.RegistryImage{Image: tt.image}}
 			assert.Equal(t, tt.expected, i.String())
 		})
 	}
+}
+
+func TestImageInNamespaceStringWithController(t *testing.T) {
+	controller := "web"
+	i := kubernetes.ImageInNamespace{Namespace: "ns", ControllerName: &controller, ContainerName: "app", Image: &oci.RegistryImage{Image: "alpine:3.17"}}
+	assert.Equal(t, "ns/web/app/docker.io/library/alpine:3.17", i.String())
 }

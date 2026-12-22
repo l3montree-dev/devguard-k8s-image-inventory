@@ -1,11 +1,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	libk8s "github.com/ckotzbauer/libk8soci/pkg/kubernetes"
 	"github.com/ckotzbauer/libk8soci/pkg/oci"
 	"github.com/l3montree-dev/devguard-k8s-image-inventory/kubernetes"
+	"github.com/l3montree-dev/devguard/pkg/devguard"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -87,7 +90,7 @@ func TestIsWorkloadOwner(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, isWorkloadOwner(tc.kind))
+			assert.Equal(t, tc.expected, kubernetes.IsWorkloadOwner(tc.kind))
 		})
 	}
 }
@@ -277,4 +280,27 @@ func TestFlattenProjectAssets(t *testing.T) {
 			ImageID: "ghcr.io/org@sha256:def",
 		}, result[0].Image)
 	})
+}
+
+func TestPostStatus(t *testing.T) {
+	tests := map[string]struct {
+		status  int
+		wantErr bool
+	}{
+		"ok":          {status: http.StatusOK},
+		"serverError": {status: http.StatusInternalServerError, wantErr: true},
+		"forbidden":   {status: http.StatusForbidden, wantErr: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			target := &DevGuardTarget{projectPath: server.URL, client: &devguard.HTTPClient{Client: server.Client()}}
+			err := target.post(DevGuardRequest{Verb: "delete"})
+			assert.Equal(t, tc.wantErr, err != nil)
+		})
+	}
 }

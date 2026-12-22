@@ -10,6 +10,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Artifacts of pods without a Deployment, DaemonSet or StatefulSet owner (e.g. GitLab CI jobs) are now deleted from DevGuard in real-time mode. The delete request named the pod or job as sub-project, which does not exist in DevGuard.
+- An image is kept in DevGuard only while the same container of the same workload (or namespace, for pods without one) uses it. Before, any pod in the cluster running the image prevented the deletion.
+- New image versions are scanned in real-time mode. Before, an image was skipped when any other tag of its repository, or any other container using it, was already scanned in the namespace.
+- Artifacts of a deleted Deployment are removed even if its ReplicaSet is already gone when the pod is deleted.
+- The initial scan in real-time mode no longer removes the artifacts of additional containers in a pod, or of pods started while it is running.
+- Crashes caused by concurrent access to the list of scanned images and by pod deletions missed during a connection loss.
+- Error responses from DevGuard are logged and failed SBOM uploads are retried. At most 10 deletions run in parallel.
 - Images are pulled from the CRI `imageID` digest, and the registry proxy is applied to the parsed reference instead of the pod-spec string. Docker Hub shorthand specs (`busybox:1.38.0`, …) are now proxied too, and the scan pulls the digest the pod actually runs instead of re-resolving its tag.
 
 ## [v1.0.3] - 2026-11-17

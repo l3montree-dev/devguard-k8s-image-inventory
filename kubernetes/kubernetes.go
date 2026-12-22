@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -22,11 +23,27 @@ type KubeClient struct {
 	Client             *libk8s.KubeClient
 	ignoreAnnotations  bool
 	fallbackPullSecret []*oci.KubeCreds
+	// replicaset UID -> owner, since the replicaset is often gone before its last pod is
+	replicaSetOwners sync.Map
 }
 
 type PodInfo struct {
 	libk8s.PodInfo
 	OwnerReferences meta.OwnerReference
+}
+
+func IsWorkloadOwner(kind string) bool {
+	return kind == "Deployment" || kind == "DaemonSet" || kind == "StatefulSet"
+}
+
+// ImageOf leaves ControllerName unset for pods without a workload owner: DevGuard stores
+// their images directly below the namespace, so a delete naming the owner matches nothing.
+func (p PodInfo) ImageOf(container *libk8s.ContainerInfo) ImageInNamespace {
+	image := ImageInNamespace{Namespace: p.PodNamespace, Image: container.Image, ContainerName: container.Name}
+	if IsWorkloadOwner(p.OwnerReferences.Kind) {
+		image.ControllerName = &p.OwnerReferences.Name
+	}
+	return image
 }
 
 var (
@@ -182,13 +199,21 @@ func (client *KubeClient) getOwner(namespace string, refs []v1.OwnerReference) (
 
 			switch ref.Kind {
 			case "ReplicaSet":
-				// list the owner of the replicaset
+				if owner, ok := client.replicaSetOwners.Load(ref.UID); ok {
+					return owner.(v1.OwnerReference), nil
+				}
+
 				rs, err := client.Client.Client.AppsV1().ReplicaSets(namespace).Get(context.Background(), ref.Name, v1.GetOptions{})
 				if err != nil {
 					return v1.OwnerReference{}, err
 				}
 
-				return client.getOwner(namespace, rs.OwnerReferences)
+				owner, err := client.getOwner(namespace, rs.OwnerReferences)
+				if err != nil {
+					return v1.OwnerReference{}, err
+				}
+				client.replicaSetOwners.Store(ref.UID, owner)
+				return owner, nil
 			default:
 				return ref, nil
 			}
@@ -215,9 +240,8 @@ func (client *KubeClient) LoadImageInfos(namespaces []corev1.Namespace, podLabel
 		for _, pod := range pods.Items {
 			info := client.ExtractPodInfos(pod)
 			podInfos = append(podInfos, info)
-			ownerName := info.OwnerReferences.Name
 			for _, container := range info.Containers {
-				allImages = append(allImages, ImageInNamespace{Namespace: pod.Namespace, Image: container.Image, ContainerName: container.Name, ControllerName: &ownerName})
+				allImages = append(allImages, info.ImageOf(container))
 			}
 		}
 	}

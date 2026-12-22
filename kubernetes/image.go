@@ -23,11 +23,16 @@ var dockerRegistryAliases = map[string]string{
 }
 
 func (i ImageInNamespace) String() string {
+	container := i.Namespace + "/" + i.ContainerName
+	if i.ControllerName != nil {
+		container = i.Namespace + "/" + *i.ControllerName + "/" + i.ContainerName
+	}
+
 	ref, err := parser.Parse(i.Image.Image)
 	if err != nil {
-		return i.Namespace + "/" + i.Image.Image
+		return container + "/" + i.Image.Image
 	}
-	return i.Namespace + "/" + ref.Repository()
+	return container + "/" + ref.Remote()
 }
 
 // PullReference returns the repository and reference to pull for img, with any

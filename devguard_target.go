@@ -4,19 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/l3montree-dev/devguard/pkg/devguard"
 	parser "github.com/novln/docker-parser"
+	"golang.org/x/sync/errgroup"
 
 	libk8s "github.com/ckotzbauer/libk8soci/pkg/oci"
 	"github.com/l3montree-dev/devguard-k8s-image-inventory/kubernetes"
 )
+
+const maxConcurrentDeletes = 10
 
 type DevGuardTarget struct {
 	projectPath string
@@ -199,10 +203,6 @@ func buildImageNameFromArtifact(artifact string) string {
 	return repo + ":" + digest
 }
 
-func isWorkloadOwner(kind string) bool {
-	return kind == "Deployment" || kind == "DaemonSet" || kind == "StatefulSet"
-}
-
 func buildSbomPayload(ctx *TargetContext) DevGuardRequest {
 	payload := DevGuardRequest{
 		Verb:                    "update",
@@ -215,7 +215,7 @@ func buildSbomPayload(ctx *TargetContext) DevGuardRequest {
 		Artifact:                buildArtifactName(ctx.Image),
 		Sbom:                    json.RawMessage(ctx.Sbom),
 	}
-	if isWorkloadOwner(ctx.Pod.OwnerReferences.Kind) {
+	if kubernetes.IsWorkloadOwner(ctx.Pod.OwnerReferences.Kind) {
 		payload.SubProjectExternalEntityID = ctx.Pod.OwnerReferences.Name
 		payload.SubProjectName = ctx.Pod.OwnerReferences.Name
 		payload.SubProjectDescription = ctx.Pod.OwnerReferences.Kind
@@ -255,8 +255,17 @@ func (g *DevGuardTarget) post(payload DevGuardRequest) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	_, err = g.client.Do(req)
-	return err
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("devguard responded with %s: %s", resp.Status, body)
+	}
+	return nil
 }
 
 func (g *DevGuardTarget) ProcessSbom(ctx *TargetContext) error {
@@ -277,22 +286,22 @@ func (g *DevGuardTarget) ProcessSbom(ctx *TargetContext) error {
 }
 
 func (g *DevGuardTarget) Remove(images []kubernetes.ImageInNamespace) error {
-	wg := sync.WaitGroup{}
+	var group errgroup.Group
+	group.SetLimit(maxConcurrentDeletes)
 
 	for _, img := range images {
-		wg.Add(1)
-		go func(img kubernetes.ImageInNamespace) {
-			defer wg.Done()
+		group.Go(func() error {
 			slog.Info("Deleting asset", "Namespace", img.Namespace, "Container", img.ContainerName)
 
-			if err := g.post(buildDeletePayload(img)); err != nil {
-				slog.Error("could not delete asset", "err", err)
+			err := g.post(buildDeletePayload(img))
+			if err != nil {
+				slog.Error("could not delete asset", "Namespace", img.Namespace, "Container", img.ContainerName, "err", err)
 			}
-		}(img)
+			return err
+		})
 	}
 
-	wg.Wait()
-	return nil
+	return group.Wait()
 }
 
 func getRepoWithVersion(image *libk8s.RegistryImage) (string, string, string, error) {

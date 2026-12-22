@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	libk8s "github.com/ckotzbauer/libk8soci/pkg/kubernetes"
@@ -21,16 +23,19 @@ type sbomScanner interface {
 }
 
 type Processor struct {
-	K8s      *kubernetes.KubeClient
-	trivy    sbomScanner
-	Targets  []Target
-	imageMap map[string]bool
+	K8s     *kubernetes.KubeClient
+	trivy   sbomScanner
+	Targets []Target
+	// maps an image to the image ID it was last scanned with
+	imageMap map[string]string
+	// the initial scan runs concurrently to the pod event handlers
+	imageMapMu sync.Mutex
 }
 
 func NewProcessor(k8s *kubernetes.KubeClient, triv *Trivy) *Processor {
 	targets := initTargets()
 
-	return &Processor{K8s: k8s, trivy: triv, Targets: targets, imageMap: make(map[string]bool)}
+	return &Processor{K8s: k8s, trivy: triv, Targets: targets, imageMap: make(map[string]string)}
 }
 
 func (p *Processor) ListenForPods() {
@@ -55,7 +60,11 @@ func (p *Processor) ListenForPods() {
 			p.cleanupImagesIfNeeded(newInfo, removedContainers, informer.GetStore().List())
 		},
 		DeleteFunc: func(obj any) {
-			pod := obj.(*corev1.Pod)
+			pod, ok := deletedPod(obj)
+			if !ok {
+				slog.Warn("Unexpected object in delete event", "type", fmt.Sprintf("%T", obj))
+				return
+			}
 			info := p.K8s.ExtractPodInfos(*pod)
 
 			p.cleanupImagesIfNeeded(info, info.Containers, informer.GetStore().List())
@@ -74,13 +83,58 @@ func (p *Processor) ProcessAllPods(pods []kubernetes.PodInfo, allImages []kubern
 	p.executeScans(pods, allImages)
 }
 
+func (p *Processor) alreadyScanned(key, imageID string) bool {
+	p.imageMapMu.Lock()
+	defer p.imageMapMu.Unlock()
+	scannedID, ok := p.imageMap[key]
+	return ok && scannedID == imageID
+}
+
+func (p *Processor) markScanned(key, imageID string) {
+	p.imageMapMu.Lock()
+	defer p.imageMapMu.Unlock()
+	p.imageMap[key] = imageID
+}
+
+func (p *Processor) forgetScan(key string) {
+	p.imageMapMu.Lock()
+	defer p.imageMapMu.Unlock()
+	delete(p.imageMap, key)
+}
+
+// The informer delivers a tombstone instead of the pod if it missed the delete event,
+// e.g. while the watch connection was interrupted.
+func deletedPod(obj any) (*corev1.Pod, bool) {
+	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = tombstone.Obj
+	}
+	pod, ok := obj.(*corev1.Pod)
+	return pod, ok
+}
+
+func podsMissingInTarget(pods []kubernetes.PodInfo, targetImages []kubernetes.ImageInNamespace) (missing []kubernetes.PodInfo, usedImages []kubernetes.ImageInNamespace) {
+	for _, pod := range pods {
+		isMissing := false
+		for _, c := range pod.Containers {
+			image := pod.ImageOf(c)
+			usedImages = append(usedImages, image)
+			isMissing = isMissing || !containsImage(targetImages, image)
+		}
+		if isMissing {
+			slog.Debug("Pod needs to be analyzed", "pod", pod.PodName, "namespace", pod.PodNamespace)
+			missing = append(missing, pod)
+		}
+	}
+	return missing, usedImages
+}
+
 func (p *Processor) scanPod(pod kubernetes.PodInfo) {
 	errOccurred := false
 	p.K8s.InjectPullSecrets(pod.PodInfo)
 
 	for _, container := range pod.Containers {
-		key := kubernetes.ImageInNamespace{Namespace: pod.PodNamespace, Image: container.Image}.String()
-		if /*p.K8s.HasAnnotation(pod.Annotations, container) ||*/ p.imageMap[key] {
+		key := pod.ImageOf(container).String()
+		if /*p.K8s.HasAnnotation(pod.Annotations, container) ||*/ p.alreadyScanned(key, container.Image.ImageID) {
 			slog.Debug("Image already scanned", "image", container.Image.Image)
 			continue
 		}
@@ -104,7 +158,7 @@ func (p *Processor) scanPod(pod kubernetes.PodInfo) {
 		}
 
 		// only skip the image next time if the scan and the delivery succeeded
-		p.imageMap[key] = true
+		p.markScanned(key, container.Image.ImageID)
 	}
 
 	if !errOccurred && len(pod.Containers) > 0 {
@@ -143,7 +197,7 @@ func (p *Processor) executeScans(pods []kubernetes.PodInfo, allImages []kubernet
 			//	slog.Debug("Checking image for removal", "image", t.String())
 			if !containsImage(allImages, t) {
 				removableImages = append(removableImages, t)
-				delete(p.imageMap, t.String())
+				p.forgetScan(t.String())
 
 				slog.Debug("Image marked for removal", "image", t.String())
 			}
@@ -180,19 +234,26 @@ func containsImage(images []kubernetes.ImageInNamespace, target kubernetes.Image
 	}
 
 	for _, candidate := range images {
-		if candidate.Namespace != target.Namespace || candidate.ContainerName != target.ContainerName || (candidate.ControllerName != nil && target.ControllerName != nil && *candidate.ControllerName != *target.ControllerName) {
+		if candidate.Namespace != target.Namespace || candidate.ContainerName != target.ContainerName || !sameController(candidate.ControllerName, target.ControllerName) {
 			continue
 		}
 		candidateParsed, err := parser.Parse(candidate.Image.Image)
 		if err != nil {
 			continue
 		}
-		if candidate.Namespace == target.Namespace && candidateParsed.Remote() == targetParsed.Remote() {
+		if candidateParsed.Remote() == targetParsed.Remote() {
 			return true
 		}
 	}
 
 	return false
+}
+
+func sameController(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func containsContainerImage(containers []*libk8s.ContainerInfo, image string) bool {
@@ -206,20 +267,29 @@ func containsContainerImage(containers []*libk8s.ContainerInfo, image string) bo
 }
 
 func (p *Processor) cleanupImagesIfNeeded(info kubernetes.PodInfo, removedContainers []*libk8s.ContainerInfo, allPods []any) {
-	images := make([]kubernetes.ImageInNamespace, 0)
+	if len(removedContainers) == 0 {
+		return
+	}
 
-	for _, c := range removedContainers {
-		found := false
-		for _, po := range allPods {
-			pod := po.(*corev1.Pod)
-			info := p.K8s.ExtractPodInfos(*pod)
-			found = found || containsContainerImage(info.Containers, c.Image.ImageID)
+	usedImages := make([]kubernetes.ImageInNamespace, 0)
+	for _, po := range allPods {
+		pod := po.(*corev1.Pod)
+		if pod.Namespace != info.PodNamespace {
+			continue
 		}
 
-		if !found {
-			imageWithNamespace := kubernetes.ImageInNamespace{Namespace: info.PodNamespace, Image: c.Image, ContainerName: c.Name, ControllerName: &info.OwnerReferences.Name}
+		podInfo := p.K8s.ExtractPodInfos(*pod)
+		for _, c := range podInfo.Containers {
+			usedImages = append(usedImages, podInfo.ImageOf(c))
+		}
+	}
+
+	images := make([]kubernetes.ImageInNamespace, 0)
+	for _, c := range removedContainers {
+		imageWithNamespace := info.ImageOf(c)
+		if !containsImage(usedImages, imageWithNamespace) {
 			images = append(images, imageWithNamespace)
-			delete(p.imageMap, imageWithNamespace.String())
+			p.forgetScan(imageWithNamespace.String())
 
 			slog.Debug("Image marked for removal", "image", imageWithNamespace.String())
 
@@ -268,7 +338,17 @@ func (p *Processor) runInformerAsync(informer cache.SharedIndexInformer, namespa
 		slog.Info("Finished cache sync")
 		pods := informer.GetStore().List()
 		missingPods := make([]kubernetes.PodInfo, 0)
-		allImages := make([]kubernetes.ImageInNamespace, 0)
+
+		podInfos := make([]kubernetes.PodInfo, 0, len(pods))
+		for _, po := range pods {
+			pod := po.(*corev1.Pod)
+			if !namespaces.Selected(pod.Namespace) {
+				continue
+			}
+
+			slog.Debug("Pod found", "pod", pod.Name, "namespace", pod.Namespace)
+			podInfos = append(podInfos, p.K8s.ExtractPodInfos(*pod))
+		}
 
 		for _, t := range p.Targets {
 			targetImages, err := t.LoadImages()
@@ -278,29 +358,8 @@ func (p *Processor) runInformerAsync(informer cache.SharedIndexInformer, namespa
 				continue
 			}
 
-			for _, po := range pods {
-				pod := po.(*corev1.Pod)
-				if !namespaces.Selected(pod.Namespace) {
-					continue
-				}
-
-				slog.Debug("Pod found", "pod", pod.Name, "namespace", pod.Namespace)
-				info := p.K8s.ExtractPodInfos(*pod)
-				for _, c := range info.Containers {
-					allImages = append(allImages, kubernetes.ImageInNamespace{Namespace: info.PodNamespace, Image: c.Image, ContainerName: c.Name, ControllerName: &info.OwnerReferences.Name})
-
-					if !containsImage(targetImages, kubernetes.ImageInNamespace{
-						Image:          c.Image,
-						Namespace:      info.PodNamespace,
-						ContainerName:  c.Name,
-						ControllerName: &info.OwnerReferences.Name,
-					}) {
-						missingPods = append(missingPods, info)
-						slog.Debug("Pod needs to be analyzed", "pod", info.PodName, "namespace", info.PodNamespace)
-						break
-					}
-				}
-			}
+			missing, allImages := podsMissingInTarget(podInfos, targetImages)
+			missingPods = append(missingPods, missing...)
 
 			// check for images which need to be deleted
 			removableImages := make([]kubernetes.ImageInNamespace, 0)
@@ -308,7 +367,7 @@ func (p *Processor) runInformerAsync(informer cache.SharedIndexInformer, namespa
 				slog.Debug("Checking image for removal", "image", t.String())
 				if !containsImage(allImages, t) {
 					removableImages = append(removableImages, t)
-					delete(p.imageMap, t.String())
+					p.forgetScan(t.String())
 
 					slog.Debug("Image marked for removal", "image", t.String())
 				}
@@ -322,7 +381,11 @@ func (p *Processor) runInformerAsync(informer cache.SharedIndexInformer, namespa
 
 		if len(missingPods) > 0 {
 			slog.Info("Execute initial scans on missing pods", "amount", len(missingPods))
-			p.executeScans(missingPods, allImages)
+			// no cleanup afterwards: pods started during the scans are not part of the
+			// snapshot, so their images would be removed again
+			for _, pod := range missingPods {
+				p.scanPod(pod)
+			}
 		}
 
 		slog.Info("Finished initial scan")
