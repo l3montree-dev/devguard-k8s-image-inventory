@@ -34,7 +34,7 @@ func NewProcessor(k8s *kubernetes.KubeClient, triv *Trivy) *Processor {
 }
 
 func (p *Processor) ListenForPods() {
-	namespaces, err := p.K8s.NewNamespaceFilter(ProvidedConfig.NamespaceLabelSelector)
+	namespaces, err := p.K8s.NewNamespaceFilter(ProvidedConfig.NamespaceLabelSelector, ProvidedConfig.IgnoreNamespaces)
 	if err != nil {
 		slog.Error("Invalid namespace label selector.", "err", err)
 		return

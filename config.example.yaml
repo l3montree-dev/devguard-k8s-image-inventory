@@ -18,6 +18,11 @@ devGuardProjectURL: https://api.main.devguard.org/api/v1/organizations/<org>/pro
 # Kubernetes label selector to restrict which namespaces are scanned.
 # namespaceLabelSelector: "environment=production"
 
+# Names of namespaces which are not scanned. Takes precedence over namespaceLabelSelector.
+# Images already reported for these namespaces are removed from DevGuard.
+# ignoreNamespaces:
+#   - kube-system
+
 # When true, re-scans all images even if already processed.
 ignoreAnnotations: false
 

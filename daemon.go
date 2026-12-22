@@ -71,6 +71,7 @@ func (c *CronService) runBackgroundService() {
 		return
 	}
 
+	namespaces = kubernetes.WithoutIgnoredNamespaces(namespaces, ProvidedConfig.IgnoreNamespaces)
 	slog.Debug("Discovered namespaces", "namespaces", namespaces)
 
 	pods, allImages := c.processor.K8s.LoadImageInfos(namespaces, ProvidedConfig.PodLabelSelector)

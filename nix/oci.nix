@@ -12,6 +12,8 @@ let
   trivyFromSource = (pkgs.callPackage "${devguard}/nix/trivy.nix" { }).package;
 in
 {
+  inherit binary trivyFromSource;
+
   k8sImageInventoryOCI = pkgs.dockerTools.buildLayeredImage {
     name = "devguard-k8s-image-inventory";
     tag = common.version;

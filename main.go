@@ -90,6 +90,7 @@ func newRootCmd() *cobra.Command {
 
 	rootCmd.PersistentFlags().String(ConfigKeyPodLabelSelector, "", "Kubernetes Label-Selector for pods.")
 	rootCmd.PersistentFlags().String(ConfigKeyNamespaceLabelSelector, "", "Kubernetes Label-Selector for namespaces.")
+	rootCmd.PersistentFlags().StringSlice(ConfigKeyIgnoreNamespaces, []string{}, "Names of namespaces to ignore. Takes precedence over the namespace label selector.")
 
 	rootCmd.PersistentFlags().StringSlice(ConfigKeyRegistryProxy, []string{}, "Registry-Proxy")
 	rootCmd.PersistentFlags().Int64(ConfigKeyJobTimeout, 60*60, "Job-Timeout")

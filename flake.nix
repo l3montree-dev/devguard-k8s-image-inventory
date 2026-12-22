@@ -33,11 +33,21 @@
           lib = hostPkgs.lib;
           inherit self system;
         };
+
+        # trivy and the binary are listed next to the image because the image
+        # tarball does not reference them, so they would not be pushed with it.
+        mkDeps = arch: oci: hostPkgs.linkFarm "devguard-k8s-image-inventory-deps-${arch}" [
+          { name = "trivy"; path = oci.trivyFromSource; }
+          { name = "devguard-k8s-image-inventory"; path = oci.binary; }
+          { name = "devguard-k8s-image-inventory-oci"; path = oci.k8sImageInventoryOCI; }
+        ];
       in {
         packages = {
           default = binary;
           devguard-k8s-image-inventory-amd64 = ociAmd64.k8sImageInventoryOCI;
           devguard-k8s-image-inventory-arm64 = ociArm64.k8sImageInventoryOCI;
+          deps-amd64 = mkDeps "amd64" ociAmd64;
+          deps-arm64 = mkDeps "arm64" ociArm64;
         };
 
         devShells.default = hostPkgs.mkShell {

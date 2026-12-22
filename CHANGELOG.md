@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `ignoreNamespaces` (`SBOM_IGNORE_NAMESPACES`, `--ignoreNamespaces`) excludes namespaces by name, in real-time and cron mode. Images already reported for an ignored namespace are removed from DevGuard.
+
 ### Fixed
 
 - Images are pulled from the CRI `imageID` digest, and the registry proxy is applied to the parsed reference instead of the pod-spec string. Docker Hub shorthand specs (`busybox:1.38.0`, …) are now proxied too, and the scan pulls the digest the pod actually runs instead of re-resolving its tag.
