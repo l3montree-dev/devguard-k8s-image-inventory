@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.1.1] - 2026-12-22
+
+Maintenance release. No functional changes.
+
+### Fixed
+
+- Corrected the vendor hash of the Nix image build, which did not match the dependencies of v1.1.0 and broke the build
+
 ## [v1.1.0]
 
 ### Added
