@@ -10,6 +10,10 @@
 
 Installation, configuration reference, and usage examples are maintained there.
 
+## Multiple clusters
+
+The last segment of `devGuardProjectURL` (`.../external/<provider-id>`) identifies the cluster. It has to be unique on the whole DevGuard instance, across all organizations. Clusters sharing a provider id take over each other's projects and assets (in the same org).
+
 ## Trivy Configuration
 
 The container image sets `TRIVY_CONFIG=/etc/devguard/trivy.yaml`. Mount a ConfigMap to that path to customize Trivy's behavior without changing any flags:

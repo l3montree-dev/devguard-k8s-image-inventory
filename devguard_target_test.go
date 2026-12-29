@@ -111,10 +111,10 @@ func TestBuildSbomPayload(t *testing.T) {
 			ProjectExternalEntityID:    "production",
 			ProjectName:                "production",
 			ProjectDescription:         "Namespace",
-			SubProjectExternalEntityID: "my-deployment",
+			SubProjectExternalEntityID: "production/my-deployment",
 			SubProjectName:             "my-deployment",
 			SubProjectDescription:      "Deployment",
-			AssetExternalEntityID:      "app",
+			AssetExternalEntityID:      "production/my-deployment/app",
 			AssetName:                  "app",
 			AssetDescription:           "container",
 			AssetVersionName:           "latest",
@@ -136,7 +136,7 @@ func TestBuildSbomPayload(t *testing.T) {
 			ProjectExternalEntityID: "production",
 			ProjectName:             "production",
 			ProjectDescription:      "Namespace",
-			AssetExternalEntityID:   "app",
+			AssetExternalEntityID:   "production/app",
 			AssetName:               "app",
 			AssetDescription:        "container controlled by Job my-job",
 			AssetVersionName:        "latest",
@@ -159,8 +159,8 @@ func TestBuildDeletePayload(t *testing.T) {
 			Verb:                       "delete",
 			ProjectExternalEntityID:    "staging",
 			ProjectName:                "staging",
-			SubProjectExternalEntityID: "my-deployment",
-			AssetExternalEntityID:      "app",
+			SubProjectExternalEntityID: "staging/my-deployment",
+			AssetExternalEntityID:      "staging/my-deployment/app",
 			AssetName:                  "app",
 			AssetVersionName:           "latest",
 			Artifact:                   "pkg:oci/app@v1?repository_url=ghcr.io/org/app",
@@ -178,7 +178,7 @@ func TestBuildDeletePayload(t *testing.T) {
 			Verb:                    "delete",
 			ProjectExternalEntityID: "staging",
 			ProjectName:             "staging",
-			AssetExternalEntityID:   "app",
+			AssetExternalEntityID:   "staging/app",
 			AssetName:               "app",
 			AssetVersionName:        "latest",
 			Artifact:                "pkg:oci/app@v1?repository_url=ghcr.io/org/app",
@@ -205,7 +205,7 @@ func TestFlattenProjectAssets(t *testing.T) {
 					} `json:"assetVersions,omitempty"`
 				}{
 					{
-						AssetExternalEntityID: "container-a",
+						AssetName: "container-a",
 						AssetVersions: []struct {
 							AssetVersionName string   `json:"assetVersionName"`
 							Artifacts        []string `json:"artifacts"`
@@ -247,7 +247,7 @@ func TestFlattenProjectAssets(t *testing.T) {
 					} `json:"assets"`
 				}{
 					{
-						SubProjectExternalEntityID: "my-deploy",
+						SubProjectName: "my-deploy",
 						Assets: []struct {
 							AssetExternalEntityID string `json:"assetExternalEntityId"`
 							AssetName             string `json:"assetName"`
@@ -257,7 +257,7 @@ func TestFlattenProjectAssets(t *testing.T) {
 							} `json:"assetVersions,omitempty"`
 						}{
 							{
-								AssetExternalEntityID: "sidecar",
+								AssetName: "sidecar",
 								AssetVersions: []struct {
 									AssetVersionName string   `json:"assetVersionName"`
 									Artifacts        []string `json:"artifacts"`

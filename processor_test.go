@@ -125,7 +125,7 @@ func TestCleanupImages(t *testing.T) {
 		"workload pod is deleted below its controller": {
 			deleted:            clusterPod("ci", "db-0", "StatefulSet", "db", image),
 			expectRemoved:      true,
-			expectedSubProject: "db",
+			expectedSubProject: "ci/db",
 		},
 		"other ownerless pod still uses the image": {
 			deleted: clusterPod("ci", "runner-1", "", "", image),

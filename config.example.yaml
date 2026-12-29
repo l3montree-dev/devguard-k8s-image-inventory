@@ -6,7 +6,9 @@
 devGuardTokenFile: /etc/devguard/token
 
 # DevGuard project URL (required)
-devGuardProjectURL: https://api.main.devguard.org/api/v1/organizations/<org>/projects/<project>/external
+# The provider id has to be unique per cluster on the whole DevGuard instance, across all organizations.
+# Clusters sharing a provider id take over each other's projects and assets.
+devGuardProjectURL: https://api.main.devguard.org/api/v1/organizations/<org>/projects/<project>/external/<provider-id>
 
 # Cron schedule for periodic scanning (e.g. every hour).
 # When empty, real-time mode is used: a pod informer triggers scanning immediately on pod changes.

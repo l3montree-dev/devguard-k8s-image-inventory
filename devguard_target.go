@@ -133,7 +133,7 @@ func flattenProjectAssets(assets []projectAssetsResponse) []kubernetes.ImageInNa
 				for _, artifact := range version.Artifacts {
 					result = append(result, kubernetes.ImageInNamespace{
 						Namespace:     a.ProjectExternalEntityID,
-						ContainerName: asset.AssetExternalEntityID,
+						ContainerName: asset.AssetName,
 						Image: &libk8s.RegistryImage{
 							ImageID: buildImageNameFromArtifact(artifact),
 							Image:   buildImageNameFromArtifact(artifact),
@@ -148,8 +148,8 @@ func flattenProjectAssets(assets []projectAssetsResponse) []kubernetes.ImageInNa
 					for _, artifact := range version.Artifacts {
 						result = append(result, kubernetes.ImageInNamespace{
 							Namespace:      a.ProjectExternalEntityID,
-							ControllerName: &sp.SubProjectExternalEntityID,
-							ContainerName:  asset.AssetExternalEntityID,
+							ControllerName: &sp.SubProjectName,
+							ContainerName:  asset.AssetName,
 							Image: &libk8s.RegistryImage{
 								Image:   buildImageNameFromArtifact(artifact),
 								ImageID: buildImageNameFromArtifact(artifact),
@@ -209,14 +209,16 @@ func buildSbomPayload(ctx *TargetContext) DevGuardRequest {
 		ProjectExternalEntityID: ctx.Pod.PodNamespace,
 		ProjectName:             ctx.Pod.PodNamespace,
 		ProjectDescription:      "Namespace",
-		AssetExternalEntityID:   ctx.Container.Name,
-		AssetName:               ctx.Container.Name,
-		AssetVersionName:        "latest",
-		Artifact:                buildArtifactName(ctx.Image),
-		Sbom:                    json.RawMessage(ctx.Sbom),
+		// DevGuard moves an existing asset if its id is reported again, so the id has to be unique across namespaces
+		AssetExternalEntityID: ctx.Pod.PodNamespace + "/" + ctx.Container.Name,
+		AssetName:             ctx.Container.Name,
+		AssetVersionName:      "latest",
+		Artifact:              buildArtifactName(ctx.Image),
+		Sbom:                  json.RawMessage(ctx.Sbom),
 	}
 	if kubernetes.IsWorkloadOwner(ctx.Pod.OwnerReferences.Kind) {
-		payload.SubProjectExternalEntityID = ctx.Pod.OwnerReferences.Name
+		payload.SubProjectExternalEntityID = ctx.Pod.PodNamespace + "/" + ctx.Pod.OwnerReferences.Name
+		payload.AssetExternalEntityID = payload.SubProjectExternalEntityID + "/" + ctx.Container.Name
 		payload.SubProjectName = ctx.Pod.OwnerReferences.Name
 		payload.SubProjectDescription = ctx.Pod.OwnerReferences.Kind
 		payload.AssetDescription = "container"
@@ -227,16 +229,18 @@ func buildSbomPayload(ctx *TargetContext) DevGuardRequest {
 }
 
 func buildDeletePayload(img kubernetes.ImageInNamespace) DevGuardRequest {
-	controllerName := ""
+	controllerID := ""
+	assetID := img.Namespace + "/" + img.ContainerName
 	if img.ControllerName != nil {
-		controllerName = *img.ControllerName
+		controllerID = img.Namespace + "/" + *img.ControllerName
+		assetID = controllerID + "/" + img.ContainerName
 	}
 	return DevGuardRequest{
 		Verb:                       "delete",
 		ProjectExternalEntityID:    img.Namespace,
 		ProjectName:                img.Namespace,
-		SubProjectExternalEntityID: controllerName,
-		AssetExternalEntityID:      img.ContainerName,
+		SubProjectExternalEntityID: controllerID,
+		AssetExternalEntityID:      assetID,
 		AssetName:                  img.ContainerName,
 		AssetVersionName:           "latest",
 		Artifact:                   buildArtifactName(img.Image),

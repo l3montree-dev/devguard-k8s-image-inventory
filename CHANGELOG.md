@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.2.0] - 2026-12-29
+
+### Fixed
+
+- **Breaking:** containers or workloads with the same name in different namespaces no longer share one asset or sub-project in DevGuard, the external ids now contain the namespace and the workload. Delete the existing projects in DevGuard or use a new provider id before the upgrade.
+
 ## [v1.1.1] - 2026-12-22
 
 Maintenance release. No functional changes.
